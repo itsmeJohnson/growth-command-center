@@ -1,0 +1,887 @@
+// Client Growth Portal — data model
+// Multi-tenant hierarchy: Organization → Client → (Users, Services, Projects, Tasks, Metrics, Reports)
+// Every client-owned record carries clientId (and reaches organizationId through Client) so access
+// can be scoped server-side. See src/lib/authz.ts for the enforcement layer.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Enums
+// ─────────────────────────────────────────────────────────────
+
+enum UserRole {
+  SUPER_ADMIN // internal: full control of the organization
+  ACCOUNT_MANAGER // internal: manages assigned clients
+  SPECIALIST // internal: works assigned workstreams
+  CLIENT_ADMIN // external: manages their own client, can approve
+  CLIENT_VIEWER // external: read-only
+}
+
+enum ServiceType {
+  SEO
+  AEO
+  GEO
+  LOCAL_SEO
+  SERM
+  SMO
+  CONTENT
+  CRO
+  YOUTUBE
+  ASO
+  PAID_ADS
+}
+
+enum PackageTier {
+  FOUNDATION
+  GROWTH
+  SCALE
+  CUSTOM
+}
+
+enum ClientStatus {
+  ONBOARDING
+  ACTIVE
+  PAUSED
+  CHURNED
+}
+
+enum ProjectStatus {
+  PLANNED
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+enum TaskStatus {
+  BACKLOG
+  PLANNED
+  IN_PROGRESS
+  WAITING_FOR_CLIENT
+  REVIEW
+  COMPLETED
+  BLOCKED
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum KeywordCategory {
+  COMMERCIAL
+  TRANSACTIONAL
+  INFORMATIONAL
+  LOCAL
+  BRAND
+  COLLEGE_SPECIFIC
+  COMPARISON
+  QUESTION
+}
+
+enum ContentType {
+  BLOG
+  LANDING_PAGE
+  COLLEGE_GUIDE
+  COMPARISON
+  FAQ
+  CASE_STUDY
+  SOCIAL_POST
+  VIDEO
+  YOUTUBE
+  REEL
+  GBP_POST
+}
+
+enum ContentStatus {
+  IDEA
+  PLANNED
+  BRIEF
+  WRITING
+  REVIEW
+  CLIENT_APPROVAL
+  APPROVED
+  PUBLISHED
+  UPDATING
+  ARCHIVED
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  COUNSELLING_SCHEDULED
+  COUNSELLING_COMPLETED
+  CONVERTED
+  LOST
+  INVALID
+}
+
+enum LeadSource {
+  ORGANIC_SEARCH
+  GOOGLE_MAPS
+  INSTAGRAM
+  FACEBOOK
+  YOUTUBE
+  REFERRAL
+  DIRECT
+  PAID_SEARCH
+  PAID_SOCIAL
+  OTHER
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  CHANGES_REQUESTED
+  REJECTED
+}
+
+enum IntegrationProvider {
+  GOOGLE_SEARCH_CONSOLE
+  GA4
+  GOOGLE_BUSINESS_PROFILE
+  AHREFS
+  SEMRUSH
+  DATAFORSEO
+  SERPAPI
+  MANUAL_CSV
+}
+
+enum IntegrationStatus {
+  NOT_CONNECTED
+  CONNECTED
+  ERROR
+  DISABLED
+}
+
+enum DataSource {
+  GOOGLE_SEARCH_CONSOLE
+  GA4
+  GOOGLE_BUSINESS_PROFILE
+  CRM
+  MANUAL
+  IMPORTED_CSV
+}
+
+enum ReportStatus {
+  DRAFT
+  FINALIZED
+}
+
+// ─────────────────────────────────────────────────────────────
+// Tenancy & identity
+// ─────────────────────────────────────────────────────────────
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users        User[]
+  clients      Client[]
+  packages     Package[]
+  activityLogs ActivityLog[]
+}
+
+model User {
+  id             String    @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  email          String    @unique
+  passwordHash   String
+  role           UserRole
+  isActive       Boolean   @default(true)
+  lastLoginAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  clientMemberships ClientUser[]
+  assignedTasks     Task[]        @relation("TaskAssignee")
+  authoredComments  Comment[]
+  activityLogs      ActivityLog[]
+  notifications     Notification[]
+
+  @@index([organizationId])
+}
+
+// Membership: which clients a user may access, and with what client-scoped role.
+model ClientUser {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      UserRole
+  createdAt DateTime @default(now())
+
+  @@unique([clientId, userId])
+  @@index([userId])
+  @@index([clientId])
+}
+
+model Client {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  slug           String
+  website        String?
+  industry       String?
+  status         ClientStatus @default(ONBOARDING)
+  isDemo         Boolean      @default(false)
+  // onboarding wizard captured fields
+  primaryContact String?
+  contactEmail   String?
+  contactPhone   String?
+  locations      String[]     @default([])
+  focusAreas     String[]     @default([])
+  competitors    String[]     @default([])
+  goals          String?
+  notes          String?
+  onboardedAt    DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  memberships   ClientUser[]
+  services      ClientService[]
+  clientPackage ClientPackage?
+  projects      Project[]
+  tasks         Task[]
+  keywords      Keyword[]
+  contentItems  ContentItem[]
+  leads         Lead[]
+  metricSnapshots MetricSnapshot[]
+  baseline      Baseline?
+  roadmaps      Roadmap[]
+  reports       Report[]
+  integrations  Integration[]
+  documents     Document[]
+  approvals     Approval[]
+  comments      Comment[]
+  updates       ClientUpdate[]
+  conversions   ConversionDefinition[]
+  aeoTargets    AeoTarget[]
+  reputationItems ReputationItem[]
+  socialProfiles SocialProfile[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Packages & services
+// ─────────────────────────────────────────────────────────────
+
+model Package {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  tier           PackageTier
+  name           String
+  priceInr       Int // monthly price in INR (integer rupees)
+  description    String?
+  isRecommended  Boolean      @default(false)
+  contentLimit   Int // included content assets per month
+  videoLimit     Int          @default(0)
+  includedServices ServiceType[] @default([])
+  features       String[]      @default([])
+  sortOrder      Int           @default(0)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  clientPackages ClientPackage[]
+
+  @@unique([organizationId, tier])
+}
+
+model ClientPackage {
+  id        String      @id @default(cuid())
+  clientId  String      @unique
+  client    Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  packageId String
+  package   Package     @relation(fields: [packageId], references: [id])
+  // snapshot of price at assignment (packages can change later)
+  priceInr        Int
+  contentLimit    Int
+  videoLimit      Int         @default(0)
+  limitOverride   Int? // admin override for content assets
+  startDate       DateTime    @default(now())
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+}
+
+// Per-client service enablement (a client may enable services beyond the package template, e.g. add-ons).
+model ClientService {
+  id        String      @id @default(cuid())
+  clientId  String
+  client    Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  type      ServiceType
+  isEnabled Boolean     @default(true)
+  isAddOn   Boolean     @default(false)
+  notes     String?
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@unique([clientId, type])
+  @@index([clientId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Delivery: projects, tasks, roadmap, content
+// ─────────────────────────────────────────────────────────────
+
+model Project {
+  id        String        @id @default(cuid())
+  clientId  String
+  client    Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name      String
+  service   ServiceType?
+  status    ProjectStatus @default(PLANNED)
+  startDate DateTime?
+  endDate   DateTime?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  tasks Task[]
+
+  @@index([clientId])
+}
+
+model Task {
+  id             String       @id @default(cuid())
+  clientId       String
+  client         Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  projectId      String?
+  project        Project?     @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  name           String
+  description    String?
+  service        ServiceType?
+  status         TaskStatus   @default(BACKLOG)
+  priority       TaskPriority @default(MEDIUM)
+  assigneeId     String?
+  assignee       User?        @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  startDate      DateTime?
+  dueDate        DateTime?
+  completedAt    DateTime?
+  isClientVisible Boolean     @default(true)
+  // Proof of work
+  beforeUrl      String?
+  afterUrl       String?
+  evidenceUrl    String?
+  result         String?
+  notes          String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  comments Comment[]
+
+  @@index([clientId])
+  @@index([status])
+}
+
+model Roadmap {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  title     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items RoadmapItem[]
+
+  @@index([clientId])
+}
+
+model RoadmapItem {
+  id             String   @id @default(cuid())
+  roadmapId      String
+  roadmap        Roadmap  @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
+  monthIndex     Int // 1..N
+  title          String // e.g. "Month 1 — Foundation"
+  objective      String?
+  deliverables   String[] @default([])
+  status         ProjectStatus @default(PLANNED)
+  completionPct  Int      @default(0)
+  expectedOutcome String?
+  actualOutcome   String?
+  notes          String?
+
+  @@index([roadmapId])
+}
+
+model ContentItem {
+  id             String        @id @default(cuid())
+  clientId       String
+  client         Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  title          String
+  type           ContentType
+  targetKeyword  String?
+  searchIntent   String?
+  targetUrl      String?
+  author         String?
+  status         ContentStatus @default(IDEA)
+  approvalStatus ApprovalStatus?
+  dueDate        DateTime?
+  publishDate    DateTime?
+  wordCount      Int?
+  brief          String?
+  cta            String?
+  internalLinks  String[]      @default([])
+  externalSources String[]     @default([])
+  // which billing month this asset counts against (for package limits), format YYYY-MM
+  billingPeriod  String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([clientId])
+  @@index([clientId, billingPeriod])
+}
+
+// ─────────────────────────────────────────────────────────────
+// SEO: keywords
+// ─────────────────────────────────────────────────────────────
+
+model Keyword {
+  id             String          @id @default(cuid())
+  clientId       String
+  client         Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  keyword        String
+  intent         String?
+  category       KeywordCategory?
+  targetUrl      String?
+  priority       TaskPriority    @default(MEDIUM)
+  currentPosition   Float?
+  previousPosition  Float?
+  baselinePosition  Float?
+  bestPosition      Float?
+  searchVolume   Int?
+  difficulty     Int?
+  url            String?
+  status         String? // e.g. Tracking / Paused
+  lastCheckedAt  DateTime?
+  notes          String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  history KeywordHistory[]
+
+  @@index([clientId])
+}
+
+model KeywordHistory {
+  id         String   @id @default(cuid())
+  keywordId  String
+  keyword    Keyword  @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+  position   Float?
+  recordedAt DateTime @default(now())
+  source     DataSource @default(MANUAL)
+
+  @@index([keywordId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Baseline (immutable Day-0 snapshot) & metric snapshots
+// ─────────────────────────────────────────────────────────────
+
+model Baseline {
+  id            String   @id @default(cuid())
+  clientId      String   @unique
+  client        Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  baselineDate  DateTime
+  notes         String?
+  // baseline records are immutable once locked; lock defaults on to enforce "before" integrity
+  isLocked      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  metrics BaselineMetric[]
+}
+
+// One row per baseline metric so we can attach source + evidence per value, and keep it immutable.
+model BaselineMetric {
+  id          String     @id @default(cuid())
+  baselineId  String
+  baseline    Baseline   @relation(fields: [baselineId], references: [id], onDelete: Cascade)
+  metricKey   String // e.g. "organic_users", "avg_position" — see src/lib/metrics.ts
+  value       Float?     // null = "not measured at baseline"
+  isAvailable Boolean    @default(true) // false => "Awaiting Google integration" / "Baseline pending"
+  source      DataSource @default(MANUAL)
+  evidenceUrl String?
+  note        String?
+
+  @@unique([baselineId, metricKey])
+}
+
+// Point-in-time metric values (from integrations or manual entry). Live/current data lives here.
+model MetricSnapshot {
+  id          String     @id @default(cuid())
+  clientId    String
+  client      Client     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  metricKey   String
+  value       Float?
+  periodStart DateTime
+  periodEnd   DateTime
+  source      DataSource @default(MANUAL)
+  isAvailable Boolean    @default(true)
+  createdAt   DateTime   @default(now())
+
+  @@index([clientId, metricKey])
+  @@index([clientId, periodEnd])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Leads & conversions
+// ─────────────────────────────────────────────────────────────
+
+model Lead {
+  id               String     @id @default(cuid())
+  clientId         String
+  client           Client     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name             String
+  phone            String?
+  email            String?
+  course           String?
+  source           LeadSource @default(OTHER)
+  campaign         String?
+  landingPage      String?
+  status           LeadStatus @default(NEW)
+  quality          String? // Hot / Warm / Cold
+  assignedCounsellor String?
+  notes            String?
+  capturedAt       DateTime   @default(now())
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  events LeadEvent[]
+
+  @@index([clientId])
+  @@index([clientId, status])
+}
+
+model LeadEvent {
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  type      String // status_change / note / contact
+  detail    String?
+  createdAt DateTime @default(now())
+
+  @@index([leadId])
+}
+
+model ConversionDefinition {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name      String // Phone click / WhatsApp click / Form submission / Booking / Counselling / Admission
+  isPrimary Boolean  @default(false)
+  isEnabled Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@index([clientId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Reports (immutable snapshots once finalized)
+// ─────────────────────────────────────────────────────────────
+
+model Report {
+  id          String       @id @default(cuid())
+  clientId    String
+  client      Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  title       String
+  periodLabel String // e.g. "August 2026"
+  periodStart DateTime
+  periodEnd   DateTime
+  status      ReportStatus @default(DRAFT)
+  finalizedAt DateTime?
+  // Once finalized, the report's numbers are frozen here and never recomputed from live data.
+  snapshot    Json?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  sections ReportSection[]
+
+  @@index([clientId])
+}
+
+model ReportSection {
+  id        String   @id @default(cuid())
+  reportId  String
+  report    Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  key       String // executive_summary / seo / traffic / leads / local / content / work_completed / next_month
+  title     String
+  body      String?
+  data      Json?
+  sortOrder Int      @default(0)
+
+  @@index([reportId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Integrations
+// ─────────────────────────────────────────────────────────────
+
+model Integration {
+  id        String              @id @default(cuid())
+  clientId  String
+  client    Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  provider  IntegrationProvider
+  status    IntegrationStatus   @default(NOT_CONNECTED)
+  propertyId String?
+  lastSyncedAt DateTime?
+  lastError String?
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+
+  account  IntegrationAccount?
+  syncJobs SyncJob[]
+
+  @@unique([clientId, provider])
+  @@index([clientId])
+}
+
+// OAuth token storage kept separate so tokens never leak into general integration reads.
+model IntegrationAccount {
+  id            String      @id @default(cuid())
+  integrationId String      @unique
+  integration   Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  accessToken   String? // encrypted at rest in later phases
+  refreshToken  String?
+  scope         String?
+  expiresAt     DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+}
+
+model SyncJob {
+  id            String      @id @default(cuid())
+  integrationId String
+  integration   Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  status        String // queued / running / success / error
+  startedAt     DateTime?
+  finishedAt    DateTime?
+  message       String?
+  createdAt     DateTime    @default(now())
+
+  @@index([integrationId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Documents, approvals, communication, audit
+// ─────────────────────────────────────────────────────────────
+
+model Document {
+  id          String   @id @default(cuid())
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name        String
+  category    String? // audit / report / contract / strategy / research / brand / media
+  url         String
+  mimeType    String?
+  sizeBytes   Int?
+  uploadedBy  String?
+  createdAt   DateTime @default(now())
+
+  @@index([clientId])
+}
+
+model Approval {
+  id          String         @id @default(cuid())
+  clientId    String
+  client      Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  subjectType String // content / social / landing_page / campaign / strategy
+  subjectId   String?
+  title       String
+  status      ApprovalStatus @default(PENDING)
+  decidedBy   String?
+  decidedAt   DateTime?
+  comment     String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([clientId])
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  taskId    String?
+  task      Task?    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  body      String
+  isInternal Boolean @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([clientId])
+  @@index([taskId])
+}
+
+model ClientUpdate {
+  id            String   @id @default(cuid())
+  clientId      String
+  client        Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  title         String
+  body          String?
+  isClientVisible Boolean @default(true)
+  attachmentUrl String?
+  createdBy     String?
+  createdAt     DateTime @default(now())
+
+  @@index([clientId])
+}
+
+model ActivityLog {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  clientId       String?
+  userId         String?
+  user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action         String // e.g. client.create, package.change, task.update, auth.login
+  entityType     String?
+  entityId       String?
+  meta           Json?
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
+  @@index([clientId])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Setting {
+  id             String   @id @default(cuid())
+  organizationId String?
+  clientId       String?
+  key            String
+  value          Json?
+  updatedAt      DateTime @updatedAt
+
+  @@unique([organizationId, clientId, key])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Phase 6 — AEO/GEO, SERM, SMO (manually tracked; no fabricated metrics)
+// ─────────────────────────────────────────────────────────────
+
+enum AeoEngine {
+  GOOGLE_AI_OVERVIEW // Google AI Overviews / SGE
+  FEATURED_SNIPPET
+  PEOPLE_ALSO_ASK
+  CHATGPT
+  PERPLEXITY
+  GEMINI
+  COPILOT
+  OTHER
+}
+
+enum AeoStatus {
+  NOT_PRESENT // we are not cited/shown
+  IN_PROGRESS // actively working to appear
+  CITED // we are cited/shown in the answer
+  LOST // previously present, now gone
+}
+
+enum ReputationType {
+  OWNED // our own website/property
+  REVIEW_SITE
+  SOCIAL
+  NEWS
+  FORUM
+  DIRECTORY
+  OTHER
+}
+
+enum Sentiment {
+  POSITIVE
+  NEUTRAL
+  NEGATIVE
+}
+
+enum SocialPlatform {
+  INSTAGRAM
+  FACEBOOK
+  YOUTUBE
+  LINKEDIN
+  X_TWITTER
+  OTHER
+}
+
+// AEO/GEO: a tracked question/query and whether we appear in that answer engine.
+model AeoTarget {
+  id           String       @id @default(cuid())
+  clientId     String
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  query        String
+  engine       AeoEngine    @default(GOOGLE_AI_OVERVIEW)
+  targetUrl    String?
+  status       AeoStatus    @default(NOT_PRESENT)
+  priority     TaskPriority @default(MEDIUM)
+  lastCheckedAt DateTime?
+  notes        String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([clientId])
+}
+
+// SERM: an item appearing on a brand search result, with sentiment.
+model ReputationItem {
+  id         String         @id @default(cuid())
+  clientId   String
+  client     Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  brandQuery String? // the brand search this appears for
+  title      String
+  url        String?
+  type       ReputationType @default(OWNED)
+  sentiment  Sentiment      @default(NEUTRAL)
+  position   Int? // SERP position for the brand query
+  notes      String?
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  @@index([clientId])
+}
+
+// SMO: a social profile the client owns, with a point-in-time follower count.
+model SocialProfile {
+  id            String         @id @default(cuid())
+  clientId      String
+  client        Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  platform      SocialPlatform @default(INSTAGRAM)
+  handle        String
+  url           String?
+  followers     Int?
+  followersAsOf DateTime?
+  notes         String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([clientId])
+}

@@ -1,0 +1,36 @@
+# ─── Dependencies ───
+node_modules
+/.pnp
+.pnp.*
+
+# ─── Build / generated ───
+/.next/
+/out/
+/build
+*.tsbuildinfo
+next-env.d.ts
+/coverage
+
+# ─── Environment & secrets (never commit) ───
+# Ignore all env files, but keep the placeholder example.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+# Google service-account / credential JSON
+**/service-account*.json
+**/*credentials*.json
+**/gcp-*.json
+
+# ─── Local data ───
+/storage
+*.sqlite
+*.sqlite3
+*.db
+
+# ─── OS / editor ───
+.DS_Store
+*.log
